@@ -92,3 +92,10 @@ TrillionAI Marketing is developed by **TrillionAI Tech**.
 
 All proprietary product strategy, internal architecture, future plans, commercial direction, and non-public implementation details are confidential unless explicitly approved for disclosure.
 
+
+
+## Independent marketing evaluation
+
+Validate supported content-generation and customer-engagement workflows against factual product information, consent, accessibility, and measured outcomes. Search visibility and conversion claims require reproducible evidence rather than vendor benchmarks or promotional claims.
+
+Qualification is tracked through the [TestLab independent testing requirements](https://github.com/Anselm04/TrillionAI-TestLab/blob/main/docs/TECHNOLOGY_INTELLIGENCE_QUALIFICATION.md). Existing implementation and test evidence must be reconciled before claiming completion.
