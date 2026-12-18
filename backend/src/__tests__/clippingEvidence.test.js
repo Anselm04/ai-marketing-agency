@@ -52,11 +52,17 @@ describe('clipping publication rights', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  function stubDispatchStore() {
+    jest.spyOn(store, 'claimClippingDispatch').mockResolvedValue(true);
+    jest.spyOn(store, 'settleClippingDispatch').mockResolvedValue(true);
+  }
+
   test('dispatches each authorised platform only once and blocks destinations outside the rights manifest', async () => {
     jest.spyOn(store, 'getCampaignById').mockResolvedValue({
       ...campaign,
       rightsManifest: { ...campaign.rightsManifest, allowedPlatforms: ['YouTube'] },
     });
+    stubDispatchStore();
     const publish = jest.spyOn(userVideoPublisherService, 'publish').mockResolvedValue({ success: true });
 
     const results = await clippingAgencyService.publishClip(campaign, clip);
@@ -74,6 +80,7 @@ describe('clipping publication rights', () => {
     jest.spyOn(store, 'getCampaignById')
       .mockResolvedValueOnce(campaign)
       .mockResolvedValue({ ...campaign, ...change });
+    stubDispatchStore();
     const publish = jest.spyOn(userVideoPublisherService, 'publish').mockResolvedValue({ success: true });
 
     const results = await clippingAgencyService.publishClip(campaign, clip, { automatic: true });
@@ -81,4 +88,31 @@ describe('clipping publication rights', () => {
     expect(publish).toHaveBeenCalledTimes(1);
     expect(results[1]).toMatchObject({ platform: 'instagram', success: false, blocked: true });
   });
+
+  test('concurrent sends and an ambiguous provider result retain one durable dispatch claim', async () => {
+    const persisted = await store.createCampaign({
+      ...campaign,
+      id: 'dispatch-claim-campaign',
+      clipPlan: { clips: [{ ...clip, platforms: ['YouTube'] }] },
+    });
+    try {
+      const currentClip = persisted.clipPlan.clips[0];
+      const publish = jest.spyOn(userVideoPublisherService, 'publish').mockResolvedValue({
+        platform: 'youtube', success: false, blocked: false, error: 'Provider timed out',
+      });
+
+      await Promise.all([
+        clippingAgencyService.publishClip(persisted, currentClip),
+        clippingAgencyService.publishClip(persisted, currentClip),
+      ]);
+      const [retry] = await clippingAgencyService.publishClip(persisted, currentClip);
+
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(retry).toMatchObject({ success: false, reconciliationRequired: true });
+      expect((await store.getCampaignById(persisted.id)).clippingDispatch['clip-1:youtube']).toMatchObject({ state: 'uncertain' });
+    } finally {
+      await store.deleteCampaign(persisted.id);
+    }
+  });
+
 });

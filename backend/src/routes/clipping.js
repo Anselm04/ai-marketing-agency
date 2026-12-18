@@ -219,13 +219,14 @@ router.post('/campaigns/:id/publish/:clipId', async (req, res) => {
   const results = await clippingAgencyService.publishClip(campaign, clip);
   const accepted = results.some((result) => result?.success === true);
   const confirmedPublished = results.some((result) => result?.success === true && result?.published === true);
+  const reconciliationRequired = results.some((result) => result?.reconciliationRequired === true);
   const clips = campaign.clipPlan.clips.map((item) => (
     String(item.id) === String(clip.id)
       ? {
           ...item,
           publishResults: [...(item.publishResults || []), ...results],
           lastPublishAttemptAt: new Date().toISOString(),
-          status: confirmedPublished ? 'published' : accepted ? 'submitted' : 'publish_blocked',
+          status: reconciliationRequired ? 'reconciliation_required' : confirmedPublished ? 'published' : accepted ? 'submitted' : 'publish_blocked',
         }
       : item
   ));

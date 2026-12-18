@@ -67,7 +67,7 @@ class ClippingAutomationService {
       const batchSize = Math.max(1, Math.min(Number(options.batchSize) || 1, 3));
       const dueIds = campaign.clipPlan.clips
         .filter((clip) => {
-          if (['published', 'submitted', 'publishing'].includes(clip.status)) return false;
+          if (['published', 'submitted', 'publishing', 'reconciliation_required'].includes(clip.status)) return false;
           if (clip.nextAutomationAttemptAt && new Date(clip.nextAutomationAttemptAt).getTime() > now) return false;
           if (!clip.scheduledAt) return true;
           return new Date(clip.scheduledAt).getTime() <= now;
@@ -167,18 +167,19 @@ class ClippingAutomationService {
           const confirmedPublished = results.some(
             (result) => result?.success === true && result?.published === true,
           );
+          const reconciliationRequired = results.some((result) => result?.reconciliationRequired === true);
           clip = {
             ...clip,
             publishResults: [...(clip.publishResults || []), ...results],
             lastPublishAttemptAt: new Date().toISOString(),
-            status: confirmedPublished ? 'published' : accepted ? 'submitted' : 'publish_blocked',
-            nextAutomationAttemptAt: accepted
+            status: reconciliationRequired ? 'reconciliation_required' : confirmedPublished ? 'published' : accepted ? 'submitted' : 'publish_blocked',
+            nextAutomationAttemptAt: accepted || reconciliationRequired
               ? null
               : new Date(now + 60 * 60 * 1000).toISOString(),
           };
           if (confirmedPublished) cycle.published.push(clip.id);
           else if (accepted) cycle.submitted.push(clip.id);
-          else cycle.blocked.push({ clipId: clip.id, reason: 'no production-verified platform publish succeeded' });
+          else cycle.blocked.push({ clipId: clip.id, reason: reconciliationRequired ? 'publication reconciliation required' : 'no production-verified platform publish succeeded' });
         } catch (error) {
           clip = {
             ...clip,

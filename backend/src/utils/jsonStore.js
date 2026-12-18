@@ -258,9 +258,28 @@ const store = {
   updateCampaign(id, updates) {
     const idx = campaigns.findIndex((c) => c.id === id);
     if (idx === -1) return null;
-    campaigns[idx] = { ...campaigns[idx], ...updates };
+    const patch = { ...updates };
+    delete patch.clippingDispatch;
+    campaigns[idx] = { ...campaigns[idx], ...patch };
     this._save();
     return campaigns[idx];
+  },
+  claimClippingDispatch(campaignId, ownerId, key, attempt) {
+    const campaign = this.getCampaignById(campaignId);
+    if (!campaign || campaign.kind !== 'ai-clipping' || (campaign.owner || campaign.ownerId) !== ownerId) return false;
+    campaign.clippingDispatch ??= {};
+    if (Object.hasOwn(campaign.clippingDispatch, key)) return false;
+    campaign.clippingDispatch[key] = attempt;
+    this._save();
+    return true;
+  },
+  settleClippingDispatch(campaignId, key, attemptId, outcome) {
+    const dispatch = this.getCampaignById(campaignId)?.clippingDispatch;
+    if (dispatch?.[key]?.id !== attemptId || dispatch[key].state !== 'dispatching') return false;
+    if (outcome === null) delete dispatch[key];
+    else dispatch[key] = outcome;
+    this._save();
+    return true;
   },
   deleteCampaign(id) {
     const idx = campaigns.findIndex((c) => c.id === id);
