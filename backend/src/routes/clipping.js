@@ -215,7 +215,7 @@ router.post('/campaigns/:id/publish/:clipId', async (req, res) => {
   if (!clip) return res.status(404).json({ error: 'Clip not found' });
   if (!clip.mediaUrl) return res.status(409).json({ error: 'Render this clip to durable public storage before publishing' });
 
-  const results = await clippingAgencyService.publishClip(ownerId(req), clip, campaign.publishingSettings || {});
+  const results = await clippingAgencyService.publishClip(campaign, clip);
   const accepted = results.some((result) => result?.success === true);
   const confirmedPublished = results.some((result) => result?.success === true && result?.published === true);
   const clips = campaign.clipPlan.clips.map((item) => (

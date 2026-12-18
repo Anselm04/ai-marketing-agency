@@ -7,7 +7,7 @@ const MAX_REMOTE_VIDEO_BYTES = Number(process.env.SOCIAL_VIDEO_MAX_BYTES) || 256
 const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v26.0';
 const LINKEDIN_VERSION = process.env.LINKEDIN_VERSION || '202609';
 
-function normalizePlatformId(value) {
+export function normalizePlatformId(value) {
   const key = String(value || '').trim().toLowerCase();
   const aliases = {
     'x (twitter)': 'x',

@@ -235,7 +235,8 @@ class MediaClipperService {
     }
 
     const workspace = await fsp.mkdtemp(path.join(os.tmpdir(), 'trillionai-clip-'));
-    const filename = `${clipId || randomUUID()}.mp4`;
+    const safeClipId = typeof clipId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(clipId) ? clipId : randomUUID();
+    const filename = `${safeClipId}.mp4`;
     const outputPath = path.join(workspace, filename);
 
     try {
