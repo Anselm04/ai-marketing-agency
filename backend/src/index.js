@@ -228,7 +228,7 @@ app.use('/api/usage', usageRoutes);
 
 if (fs.existsSync(frontendDist)) {
   app.use(express.static(frontendDist, { index: false, maxAge: '1h' }));
-  app.get('*', (req, res, next) => {
+  app.get('/{*spaPath}', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path === '/health' || req.path === '/metrics') {
       return next();
     }
