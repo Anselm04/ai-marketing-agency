@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { generateAgentResponse } from './openaiService.js';
-import userVideoPublisherService from './userVideoPublisherService.js';
+import userVideoPublisherService, { normalizePlatformId } from './userVideoPublisherService.js';
+import store from '../utils/store.js';
 import { annotateClipEvidence } from './clipEvidence.js';
 
 const DEFAULT_PLATFORMS = ['TikTok', 'Instagram', 'YouTube'];
@@ -66,7 +68,7 @@ function normalizeClip(raw, index, platforms, sourceDurationSeconds) {
   const end = Math.max(start + 8, Math.min(proposedEnd, sourceEnd));
 
   return {
-    id: raw?.id || `clip-${index + 1}`,
+    id: randomUUID(),
     title: String(raw?.title || `Clip ${index + 1}`).slice(0, 120),
     hook: String(raw?.hook || '').slice(0, 220),
     startSeconds: Math.round(start),
@@ -176,19 +178,82 @@ class ClippingAgencyService {
     }));
   }
 
-  async publishClip(userId, clip = {}, publishingSettings = {}) {
+  async publishClip(campaign, clip, { automatic = false } = {}) {
     const results = [];
-    const platforms = normalizePlatforms(clip.platforms);
+    const userId = campaign.owner || campaign.ownerId;
+    const platforms = [...new Set(
+      (Array.isArray(clip.platforms) ? clip.platforms : []).map(normalizePlatformId).filter(Boolean),
+    )];
     for (const platform of platforms) {
-      results.push(await userVideoPublisherService.publish({
+      const current = await store.getCampaignById(campaign.id);
+      const currentClip = current?.clipPlan?.clips?.find((item) => String(item.id) === String(clip.id));
+      const rights = current?.rightsManifest;
+      const allowed = Array.isArray(currentClip?.platforms)
+        && currentClip.platforms.some((item) => normalizePlatformId(item) === platform)
+        && this.validateRightsManifest(rights || {}).valid
+        && rights.allowedPlatforms.some((item) => normalizePlatformId(item) === platform);
+      const authorized = userId && current?.kind === 'ai-clipping'
+        && (current.owner || current.ownerId) === userId
+        && current.status !== 'paused'
+        && current.status !== 'cancelled'
+        && (automatic
+          ? current.status === 'running' && current.autonomous?.enabled === true
+            && current.autonomous.humanApprovalRequiredBeforeFirstPublish !== true
+          : currentClip?.mediaUrl === clip.mediaUrl);
+      if (!authorized || !allowed) {
+        results.push({ platform, success: false, blocked: true, error: 'Current campaign rights or approval do not authorise this publication.' });
+        continue;
+      }
+
+      const previous = currentClip.publishResults?.find((result) => (
+        result.success === true && normalizePlatformId(result.platform) === platform
+      ));
+      if (previous) {
+        results.push(previous);
+        continue;
+      }
+
+      const key = `${clip.id}:${platform}`;
+      const attempt = { id: randomUUID(), state: 'dispatching', startedAt: new Date().toISOString() };
+      if (!await store.claimClippingDispatch(campaign.id, userId, key, attempt)) {
+        const latest = await store.getCampaignById(campaign.id);
+        const record = latest?.clippingDispatch?.[key];
+        if (record?.result) results.push(record.result);
+        else results.push({ platform, success: false, blocked: true, reconciliationRequired: true, error: 'This destination already has a publication attempt requiring reconciliation.' });
+        continue;
+      }
+
+      const result = await userVideoPublisherService.publish({
         userId,
         platformId: platform,
         mediaUrl: clip.mediaUrl,
         title: clip.title,
         caption: clip.caption,
         hashtags: clip.hashtags,
-        settings: publishingSettings[String(platform).toLowerCase()] || {},
-      }));
+        settings: current.publishingSettings?.[platform] || {},
+      });
+
+      if (result.blocked === true && result.success !== true) {
+        await store.settleClippingDispatch(campaign.id, key, attempt.id, null);
+      } else {
+        const published = result.success === true && result.published === true;
+        const accepted = result.success === true;
+        const outcome = {
+          ...attempt,
+          state: published ? 'published' : accepted ? 'submitted' : 'uncertain',
+          completedAt: new Date().toISOString(),
+          ...(accepted ? { result: {
+            platform,
+            success: true,
+            published,
+            ...Object.fromEntries(['postId', 'publishId', 'mediaId', 'videoId']
+              .filter((field) => typeof result[field] === 'string')
+              .map((field) => [field, result[field]])),
+          } } : {}),
+        };
+        await store.settleClippingDispatch(campaign.id, key, attempt.id, outcome);
+      }
+      results.push(result.success || result.blocked ? result : { ...result, reconciliationRequired: true });
     }
     return results;
   }

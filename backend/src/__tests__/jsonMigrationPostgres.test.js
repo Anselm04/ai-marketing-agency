@@ -75,6 +75,41 @@ databaseTests('JSON migration with real PostgreSQL', () => {
     expect((await client.query('SELECT data FROM marketing.content_items')).rows[0].data.text).toBe("O'Brien; DROP TABLE users;");
     expect((await client.query('SELECT user_id, data FROM marketing.subscriptions')).rows[0]).toMatchObject({ user_id: 'u1', data: { stripeSubscriptionId: 'sub_test' } });
   });
+  test('serializes clipping dispatch claims and preserves the journal during campaign updates', async () => {
+    const execute = promisify(execFile);
+    const storePath = new URL('../utils/postgresStore.js', import.meta.url).href;
+    const script = `
+      import assert from 'node:assert/strict';
+      import store from ${JSON.stringify(storePath)};
+      try {
+        await store.createCampaign({ id: 'clip-campaign', owner: 'owner', kind: 'ai-clipping' });
+        const key = 'clip:youtube';
+        const first = { id: 'first', state: 'dispatching' };
+        const second = { id: 'second', state: 'dispatching' };
+        const claims = await Promise.all([
+          store.claimClippingDispatch('clip-campaign', 'owner', key, first),
+          store.claimClippingDispatch('clip-campaign', 'owner', key, second),
+          store.updateCampaign('clip-campaign', { status: 'paused', clippingDispatch: {} }),
+        ]);
+        assert.equal(claims.slice(0, 2).filter(Boolean).length, 1);
+        const attempt = claims[0] ? first : second;
+        assert.equal(await store.settleClippingDispatch('clip-campaign', key, 'stale', null), false);
+        assert.equal(await store.settleClippingDispatch('clip-campaign', key, attempt.id, {
+          ...attempt, state: 'uncertain',
+        }), true);
+        const current = await store.getCampaignById('clip-campaign');
+        assert.equal(current.status, 'paused');
+        assert.equal(current.clippingDispatch[key].state, 'uncertain');
+        assert.equal(await store.claimClippingDispatch('clip-campaign', 'owner', key, second), false);
+      } finally {
+        await store.disconnectDB();
+      }
+    `;
+    await execute(process.execPath, ['--input-type=module', '--eval', script], {
+      env: { ...process.env, DATABASE_URL: url },
+    });
+  });
+
   test('occupied newer tables block import, including records outside the legacy mapping', async () => {
     await client.query("INSERT INTO marketing.usage_events VALUES ('existing')");
     await expect(run(fixture(), true)).rejects.toThrow(/not empty/);

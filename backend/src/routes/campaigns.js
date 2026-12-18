@@ -12,6 +12,7 @@ function sanitizeCampaignInput(input = {}) {
   delete safe.owner;
   delete safe.ownerId;
   delete safe.performanceProvenance;
+  delete safe.clippingDispatch;
   return safe;
 }
 
@@ -24,6 +25,7 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res, next) => {
   try {
     const safeInput = sanitizeCampaignInput(req.body);
+    if (safeInput.kind === 'ai-clipping') return res.status(400).json({ error: 'Use the clipping campaign editor to create clipping campaigns.' });
     const campaign = await createCampaignWithinPlan({
       ...safeInput,
       performanceProvenance: markManualPerformanceInput({}, safeInput),
@@ -92,6 +94,9 @@ router.patch('/:id', async (req, res) => {
   const campaign = await store.getCampaignById(req.params.id);
   if (!campaign || (campaign.owner || campaign.ownerId) !== req.user.id) return res.status(404).json({ error: 'Campaign not found' });
   const safeInput = sanitizeCampaignInput(req.body);
+  if (campaign.kind === 'ai-clipping' || safeInput.kind === 'ai-clipping') {
+    return res.status(409).json({ error: 'Use the clipping campaign editor to change clipping campaigns.' });
+  }
   const updated = await store.updateCampaign(campaign.id, {
     ...safeInput,
     performanceProvenance: markManualPerformanceInput(campaign.performanceProvenance, safeInput),

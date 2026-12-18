@@ -389,10 +389,38 @@ const store = {
     return createEntity('campaigns', campaign, { owner_id: campaign.ownerId || campaign.owner || null });
   },
   async updateCampaign(campaignId, updates) {
-    const current = await getEntity('campaigns', campaignId);
-    if (!current) return null;
-    const ownerId = updates.ownerId || updates.owner || current.ownerId || current.owner || null;
-    return updateEntity('campaigns', campaignId, updates, { owner_id: ownerId });
+    const ownerId = updates.ownerId || updates.owner || null;
+    const patch = stripUndefined({ ...updates, id: undefined, createdAt: undefined, updatedAt: undefined, clippingDispatch: undefined });
+    const { rows } = await pool.query(
+      `update marketing.campaigns
+       set data = data || $2::jsonb, owner_id = coalesce($3, owner_id), updated_at = now()
+       where id = $1 returning *`,
+      [campaignId, patch, ownerId],
+    );
+    return entity(rows[0]);
+  },
+  async claimClippingDispatch(campaignId, ownerId, key, attempt) {
+    const { rowCount } = await pool.query(
+      `update marketing.campaigns
+       set data = jsonb_set(data, '{clippingDispatch}',
+         coalesce(data->'clippingDispatch', '{}'::jsonb) || jsonb_build_object($3::text, $4::jsonb))
+       where id = $1 and owner_id = $2 and data->>'kind' = 'ai-clipping'
+         and not (coalesce(data->'clippingDispatch', '{}'::jsonb) ? $3::text)`,
+      [campaignId, ownerId, key, attempt],
+    );
+    return rowCount === 1;
+  },
+  async settleClippingDispatch(campaignId, key, attemptId, outcome) {
+    const { rowCount } = await pool.query(
+      `update marketing.campaigns
+       set data = jsonb_set(data, '{clippingDispatch}',
+         case when $4::jsonb is null then (data->'clippingDispatch') - $2::text
+         else (data->'clippingDispatch') || jsonb_build_object($2::text, $4::jsonb) end)
+       where id = $1 and data->'clippingDispatch'->($2::text)->>'id' = $3
+         and data->'clippingDispatch'->($2::text)->>'state' = 'dispatching'`,
+      [campaignId, key, attemptId, outcome],
+    );
+    return rowCount === 1;
   },
   deleteCampaign(campaignId) {
     return deleteEntity('campaigns', campaignId);

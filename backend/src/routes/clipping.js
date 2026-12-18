@@ -173,6 +173,7 @@ router.post('/campaigns/:id/render', async (req, res) => {
     try {
       const rendered = await mediaClipperService.renderClip({
         sourceUrl: campaign.sourceUrl,
+        transcript: campaign.transcript,
         startSeconds: clip.startSeconds,
         endSeconds: clip.endSeconds,
         ownerId: ownerId(req),
@@ -215,16 +216,17 @@ router.post('/campaigns/:id/publish/:clipId', async (req, res) => {
   if (!clip) return res.status(404).json({ error: 'Clip not found' });
   if (!clip.mediaUrl) return res.status(409).json({ error: 'Render this clip to durable public storage before publishing' });
 
-  const results = await clippingAgencyService.publishClip(ownerId(req), clip, campaign.publishingSettings || {});
+  const results = await clippingAgencyService.publishClip(campaign, clip);
   const accepted = results.some((result) => result?.success === true);
   const confirmedPublished = results.some((result) => result?.success === true && result?.published === true);
+  const reconciliationRequired = results.some((result) => result?.reconciliationRequired === true);
   const clips = campaign.clipPlan.clips.map((item) => (
     String(item.id) === String(clip.id)
       ? {
           ...item,
           publishResults: [...(item.publishResults || []), ...results],
           lastPublishAttemptAt: new Date().toISOString(),
-          status: confirmedPublished ? 'published' : accepted ? 'submitted' : 'publish_blocked',
+          status: reconciliationRequired ? 'reconciliation_required' : confirmedPublished ? 'published' : accepted ? 'submitted' : 'publish_blocked',
         }
       : item
   ));
