@@ -6,6 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import OpenAI from 'openai';
 import { isS3Configured, uploadToS3 } from './uploadService.js';
+import { parseTimedTranscript } from './clipEvidence.js';
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY || 'no-key',
@@ -153,6 +154,46 @@ function formatSegment(start, end, text) {
   return `[${Math.max(0, start).toFixed(2)}s-${Math.max(start, end).toFixed(2)}s] ${String(text || '').trim()}`;
 }
 
+function srtTime(milliseconds) {
+  const time = new Date(milliseconds).toISOString().slice(11, 23);
+  return time.replace('.', ',');
+}
+
+export async function renderVerticalClipFile({ source, outputPath, start, duration, segments = [] }) {
+  const cues = [];
+  for (const segment of segments) {
+    const cueStart = Math.round(Math.max(0, segment.startSeconds - start) * 1000);
+    const cueEnd = Math.round(Math.min(duration, segment.endSeconds - start) * 1000);
+    if (cueEnd <= cueStart) continue;
+    const text = segment.text.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    cues.push(`${cues.length + 1}\n${srtTime(cueStart)} --> ${srtTime(cueEnd)}\n${text}\n`);
+  }
+
+  const captionPath = path.join(path.dirname(outputPath), 'clip-captions.srt');
+  if (cues.length) await fsp.writeFile(captionPath, cues.join('\n'));
+
+  await runProcess('ffmpeg', [
+    '-y',
+    '-ss', String(start),
+    '-i', source,
+    ...(cues.length ? ['-f', 'srt', '-i', captionPath, '-map', '1:s:0', '-c:s', 'mov_text', '-disposition:s:0', 'default'] : []),
+    '-map', '0:v:0',
+    '-map', '0:a:0?',
+    '-t', String(duration),
+    '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30',
+    '-c:v', 'libx264',
+    '-pix_fmt', 'yuv420p',
+    '-preset', 'veryfast',
+    '-crf', '23',
+    '-c:a', 'aac',
+    '-b:a', '128k',
+    '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+    '-movflags', '+faststart',
+    outputPath,
+  ]);
+}
+
 class MediaClipperService {
   isRendererAvailable() {
     return true;
@@ -206,7 +247,7 @@ class MediaClipperService {
             ));
           }
         } else if (response.text) {
-          lines.push(formatSegment(start, start + length, response.text));
+          lines.push(String(response.text).trim());
         }
 
         chunks += 1;
@@ -224,10 +265,13 @@ class MediaClipperService {
     }
   }
 
-  async renderClip({ sourceUrl, startSeconds, endSeconds, ownerId, campaignId, clipId }) {
+  async renderClip({ sourceUrl, startSeconds, endSeconds, ownerId, campaignId, clipId, transcript }) {
     const source = assertHttpSource(sourceUrl);
-    const start = Math.max(0, Number(startSeconds) || 0);
-    const end = Math.max(start + 1, Number(endSeconds) || start + 30);
+    const start = Number(startSeconds);
+    const end = Number(endSeconds);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+      throw new Error('Clip start and end must define a valid source interval');
+    }
     const duration = Math.min(end - start, 180);
 
     if (process.env.NODE_ENV === 'production' && !isS3Configured()) {
@@ -240,21 +284,8 @@ class MediaClipperService {
     const outputPath = path.join(workspace, filename);
 
     try {
-      await runProcess('ffmpeg', [
-        '-y',
-        '-ss', String(start),
-        '-i', source,
-        '-t', String(duration),
-        '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30',
-        '-c:v', 'libx264',
-        '-preset', 'veryfast',
-        '-crf', '23',
-        '-c:a', 'aac',
-        '-b:a', '128k',
-        '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
-        '-movflags', '+faststart',
-        outputPath,
-      ]);
+      const segments = parseTimedTranscript(transcript);
+      await renderVerticalClipFile({ source, outputPath, start, duration, segments });
 
       const stat = await fsp.stat(outputPath);
       if (stat.size <= 0) throw new Error('Rendered clip is empty');

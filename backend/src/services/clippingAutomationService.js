@@ -97,6 +97,7 @@ class ClippingAutomationService {
 
             const rendered = await mediaClipperService.renderClip({
               sourceUrl: campaign.sourceUrl,
+              transcript: campaign.transcript,
               startSeconds: clip.startSeconds,
               endSeconds: clip.endSeconds,
               ownerId: campaignOwnerId(campaign),

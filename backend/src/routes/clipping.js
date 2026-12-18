@@ -173,6 +173,7 @@ router.post('/campaigns/:id/render', async (req, res) => {
     try {
       const rendered = await mediaClipperService.renderClip({
         sourceUrl: campaign.sourceUrl,
+        transcript: campaign.transcript,
         startSeconds: clip.startSeconds,
         endSeconds: clip.endSeconds,
         ownerId: ownerId(req),
