@@ -1,9 +1,12 @@
-import { describe, expect, test } from '@jest/globals';
+import { afterEach, describe, expect, jest, test } from '@jest/globals';
 import clippingAgencyService, {
   MIN_VERIFIED_OBSERVATIONS,
   MIN_VERIFIED_VIEWS,
   verifiedPerformanceRows,
 } from '../services/clippingAgencyService.js';
+
+import store from '../utils/store.js';
+import userVideoPublisherService from '../services/userVideoPublisherService.js';
 
 describe('clipping optimisation evidence', () => {
   test('manual metrics are excluded from verified evidence', () => {
@@ -24,5 +27,58 @@ describe('clipping optimisation evidence', () => {
     expect(result.recommendations).toBeNull();
     expect(result.minimumVerifiedObservations).toBe(MIN_VERIFIED_OBSERVATIONS);
     expect(result.minimumVerifiedViews).toBe(MIN_VERIFIED_VIEWS);
+  });
+});
+
+describe('clipping publication rights', () => {
+  const clip = {
+    id: 'clip-1',
+    platforms: ['YouTube', 'youtube', 'Instagram'],
+    mediaUrl: 'https://storage.example.com/clip.mp4',
+  };
+  const campaign = {
+    id: 'campaign-1',
+    owner: 'owner-1',
+    kind: 'ai-clipping',
+    status: 'running',
+    autonomous: { enabled: true, humanApprovalRequiredBeforeFirstPublish: false },
+    clipPlan: { clips: [clip] },
+    rightsManifest: {
+      confirmedOwnership: true,
+      commercialUseAllowed: true,
+      allowedPlatforms: ['YouTube', 'Instagram'],
+    },
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test('dispatches each authorised platform only once and blocks destinations outside the rights manifest', async () => {
+    jest.spyOn(store, 'getCampaignById').mockResolvedValue({
+      ...campaign,
+      rightsManifest: { ...campaign.rightsManifest, allowedPlatforms: ['YouTube'] },
+    });
+    const publish = jest.spyOn(userVideoPublisherService, 'publish').mockResolvedValue({ success: true });
+
+    const results = await clippingAgencyService.publishClip(campaign, clip);
+
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ userId: 'owner-1', platformId: 'youtube' }));
+    expect(results[1]).toMatchObject({ platform: 'instagram', success: false, blocked: true });
+  });
+
+  test.each([
+    { status: 'paused' },
+    { rightsManifest: { ...campaign.rightsManifest, expiresAt: '2020-01-01' } },
+    { autonomous: { enabled: true, humanApprovalRequiredBeforeFirstPublish: true } },
+  ])('checks for changed rights and approval before the next provider call', async (change) => {
+    jest.spyOn(store, 'getCampaignById')
+      .mockResolvedValueOnce(campaign)
+      .mockResolvedValue({ ...campaign, ...change });
+    const publish = jest.spyOn(userVideoPublisherService, 'publish').mockResolvedValue({ success: true });
+
+    const results = await clippingAgencyService.publishClip(campaign, clip, { automatic: true });
+
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(results[1]).toMatchObject({ platform: 'instagram', success: false, blocked: true });
   });
 });

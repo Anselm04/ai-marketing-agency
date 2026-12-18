@@ -97,6 +97,7 @@ class ClippingAutomationService {
 
             const rendered = await mediaClipperService.renderClip({
               sourceUrl: campaign.sourceUrl,
+              transcript: campaign.transcript,
               startSeconds: clip.startSeconds,
               endSeconds: clip.endSeconds,
               ownerId: campaignOwnerId(campaign),
@@ -158,9 +159,9 @@ class ClippingAutomationService {
             throw Object.assign(new Error('Publish attempt requires independent reconciliation'), { code: 'PUBLISH_RECONCILIATION_REQUIRED' });
           }
           const results = await clippingAgencyService.publishClip(
-            campaignOwnerId(currentCampaign),
+            currentCampaign,
             clip,
-            currentCampaign.publishingSettings || {},
+            { automatic: true },
           );
           const accepted = results.some((result) => result?.success === true);
           const confirmedPublished = results.some(
