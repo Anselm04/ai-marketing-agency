@@ -1,5 +1,6 @@
 import { generateAgentResponse } from './openaiService.js';
-import userVideoPublisherService from './userVideoPublisherService.js';
+import userVideoPublisherService, { normalizePlatformId } from './userVideoPublisherService.js';
+import store from '../utils/store.js';
 import { annotateClipEvidence } from './clipEvidence.js';
 
 const DEFAULT_PLATFORMS = ['TikTok', 'Instagram', 'YouTube'];
@@ -66,7 +67,7 @@ function normalizeClip(raw, index, platforms, sourceDurationSeconds) {
   const end = Math.max(start + 8, Math.min(proposedEnd, sourceEnd));
 
   return {
-    id: raw?.id || `clip-${index + 1}`,
+    id: `clip-${index + 1}`,
     title: String(raw?.title || `Clip ${index + 1}`).slice(0, 120),
     hook: String(raw?.hook || '').slice(0, 220),
     startSeconds: Math.round(start),
@@ -176,10 +177,33 @@ class ClippingAgencyService {
     }));
   }
 
-  async publishClip(userId, clip = {}, publishingSettings = {}) {
+  async publishClip(campaign, clip, { automatic = false } = {}) {
     const results = [];
-    const platforms = normalizePlatforms(clip.platforms);
+    const userId = campaign.owner || campaign.ownerId;
+    const platforms = [...new Set(
+      (Array.isArray(clip.platforms) ? clip.platforms : []).map(normalizePlatformId).filter(Boolean),
+    )];
     for (const platform of platforms) {
+      const current = await store.getCampaignById(campaign.id);
+      const currentClip = current?.clipPlan?.clips?.find((item) => String(item.id) === String(clip.id));
+      const rights = current?.rightsManifest;
+      const allowed = Array.isArray(currentClip?.platforms)
+        && currentClip.platforms.some((item) => normalizePlatformId(item) === platform)
+        && this.validateRightsManifest(rights || {}).valid
+        && rights.allowedPlatforms.some((item) => normalizePlatformId(item) === platform);
+      const authorized = userId && current?.kind === 'ai-clipping'
+        && (current.owner || current.ownerId) === userId
+        && current.status !== 'paused'
+        && current.status !== 'cancelled'
+        && (automatic
+          ? current.status === 'running' && current.autonomous?.enabled === true
+            && current.autonomous.humanApprovalRequiredBeforeFirstPublish !== true
+          : currentClip?.mediaUrl === clip.mediaUrl);
+      if (!authorized || !allowed) {
+        results.push({ platform, success: false, blocked: true, error: 'Current campaign rights or approval do not authorise this publication.' });
+        continue;
+      }
+
       results.push(await userVideoPublisherService.publish({
         userId,
         platformId: platform,
@@ -187,7 +211,7 @@ class ClippingAgencyService {
         title: clip.title,
         caption: clip.caption,
         hashtags: clip.hashtags,
-        settings: publishingSettings[String(platform).toLowerCase()] || {},
+        settings: current.publishingSettings?.[platform] || {},
       }));
     }
     return results;
