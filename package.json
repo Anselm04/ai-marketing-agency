@@ -31,10 +31,10 @@
   "dependencies": {
     "caniuse-lite": "^1.0.30001809",
     "compression": "^1.8.2",
-    "qs": "6.17.1"
+    "qs": "6.17.2"
   },
   "overrides": {
-    "qs": "6.17.1",
+    "qs": "6.17.2",
     "postcss-selector-parser": "7.1.7"
   }
 }
